@@ -8,14 +8,14 @@ This package is currently under active pre-release development. Security fixes a
 
 Please do not open a public issue for suspected vulnerabilities.
 
-Email security reports to `security@example.com` with:
+Email security reports to <mucahityilmaz.mail@gmail.com> and include the following details.
 
 - affected package version or commit hash
 - a short reproduction
 - expected and actual behavior
 - any logs, payloads, or proof-of-concept details that help verify the issue
 
-We will acknowledge receipt, investigate privately, and coordinate disclosure once a fix is available. This address is a placeholder for package maintainers to replace before public distribution.
+We will acknowledge receipt, investigate privately, and coordinate disclosure once a fix is available.
 
 ## Security Expectations
 
