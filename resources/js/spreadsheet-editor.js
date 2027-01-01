@@ -1,4 +1,6 @@
+import { TabulatorFull as Tabulator } from 'tabulator-tables';
 import { TabulatorSpreadsheetAdapter } from './adapters/tabulator.js';
+import { csvTemplate, importMapping, initialMatch } from './core/csv-import.js';
 import { saveChanges } from './core/save.js';
 import { isTextEntryTarget, spreadsheetShortcut } from './core/shortcuts.js';
 
@@ -13,7 +15,15 @@ window.filamentSpreadsheetEditor = function filamentSpreadsheetEditor(config = {
         pendingChanges: [],
         saveResults: [],
         panelOpen: false,
+        search: config.search ?? '',
+        searchable: Boolean(config.dataUrl && config.columns?.some((column) => column.searchable)),
         csvPanelOpen: false,
+        csvDelimiter: 'auto',
+        csvFileName: '',
+        csvValidating: false,
+        csvUniqueColumn: config.importUniqueColumn,
+        csvPrimaryKey: config.importPrimaryKey,
+        csvTemplateKey: config.importUniqueColumn ? 'unique' : 'primary',
         csvPreviewing: false,
         csvImporting: false,
         csvPreview: null,
@@ -36,7 +46,7 @@ window.filamentSpreadsheetEditor = function filamentSpreadsheetEditor(config = {
             }
 
             this.rootElement = element.closest('.filament-spreadsheet-editor');
-            this.adapter = new TabulatorSpreadsheetAdapter(element, config).mount();
+            this.adapter = new TabulatorSpreadsheetAdapter(element, config).mount(Tabulator);
             this.adapter.onChange(({
                 hasChanges,
                 changes,
@@ -212,17 +222,65 @@ window.filamentSpreadsheetEditor = function filamentSpreadsheetEditor(config = {
             window.location.assign(this.adapter.csvExportUrl(allConfiguredColumns));
         },
 
+        downloadTemplate() {
+            const csv = csvTemplate(config, this.csvTemplateKey, this.csvDelimiter);
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+            link.download = 'spreadsheet-template.csv';
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+        },
+
+        resetCsv() {
+            this.csvErrors = [];
+            this.csvResult = null;
+            this.csvPreview = null;
+            this.csvQueue = false;
+            this.csvMapping = {};
+            this.csvFileName = '';
+        },
+
+        get csvBusy() {
+            return this.csvPreviewing || this.csvImporting || this.csvValidating;
+        },
+
+        get csvLarge() {
+            return this.csvPreview?.total_rows > this.maxSyncImportRows;
+        },
+
+        get csvSelection() {
+            return this.csvPreview ? importMapping(this.csvPreview, this.csvMapping, this.csvMatchBy)
+                : { fields: {}, error: '', count: 0 };
+        },
+
+        get csvTargets() {
+            const key = this.csvMatchBy === 'unique' ? this.csvPreview?.unique_column : this.csvPreview?.primary_key;
+            return (this.csvPreview?.columns ?? []).filter((column) => column.editable || column.field === key);
+        },
+
+        changeMatchBy(value) {
+            this.csvMatchBy = value;
+            const targets = this.csvTargets.map((column) => column.field);
+            for (const header of this.csvPreview.headers) {
+                const suggestion = this.csvPreview.suggested_mapping[header];
+                if (!targets.includes(this.csvMapping[header])) {
+                    this.csvMapping[header] = targets.includes(suggestion) ? suggestion : '';
+                }
+            }
+        },
+
         async previewCsv(file) {
-            if (!file || !config.features?.csvImport || !config.importPreviewUrl) {
+            if (!file || this.csvBusy || !config.features?.csvImport || !config.importPreviewUrl) {
                 return;
             }
 
+            this.resetCsv();
+            this.csvFileName = file.name;
             this.csvPreviewing = true;
-            this.csvErrors = [];
-            this.csvResult = null;
             this.csvPanelOpen = true;
             const body = new FormData();
             body.append('file', file);
+            body.append('delimiter', this.csvDelimiter);
 
             try {
                 const response = await window.fetch(config.importPreviewUrl, {
@@ -236,14 +294,15 @@ window.filamentSpreadsheetEditor = function filamentSpreadsheetEditor(config = {
                 const payload = await response.json();
 
                 if (!response.ok || payload.has_errors) {
-                    this.csvErrors = Object.values(payload.errors ?? {}).flat();
+                    this.csvErrors = Object.values(payload.errors ?? [payload.message || 'The CSV preview failed.']).flat();
 
                     return;
                 }
 
                 this.csvPreview = payload;
-                this.csvMapping = { ...(payload.suggested_mapping ?? {}) };
-                this.csvMatchBy = payload.unique_column ? 'unique' : 'primary';
+                this.csvMapping = Object.fromEntries(payload.headers.map((header) => [header, payload.suggested_mapping[header] ?? '']));
+                this.changeMatchBy(initialMatch(payload));
+                this.csvQueue = this.csvLarge;
                 this.csvPanelOpen = true;
             } catch (error) {
                 this.csvErrors = [error.message ?? 'The CSV preview failed.'];
@@ -252,12 +311,15 @@ window.filamentSpreadsheetEditor = function filamentSpreadsheetEditor(config = {
             }
         },
 
-        async applyCsvImport() {
-            if (!this.csvPreview || this.csvImporting) {
+        async applyCsvImport(validateOnly = false) {
+            if (!this.csvPreview || this.csvBusy || this.csvSelection.error || this.csvResult?.queued
+                || this.csvResult?.applied || (this.csvLarge && (validateOnly || !this.csvQueue))
+                || (!validateOnly && (this.hasChanges || this.saving))) {
                 return;
             }
 
-            this.csvImporting = true;
+            this.csvImporting = !validateOnly;
+            this.csvValidating = validateOnly;
             this.csvErrors = [];
             this.csvResult = null;
 
@@ -271,23 +333,31 @@ window.filamentSpreadsheetEditor = function filamentSpreadsheetEditor(config = {
                     },
                     body: JSON.stringify({
                         import_token: this.csvPreview.import_token,
-                        mapping: this.csvMapping,
+                        mapping: this.csvSelection.fields,
+                        validate_only: validateOnly,
                         match_by: this.csvMatchBy,
-                        queue: this.csvQueue,
+                        queue: !validateOnly && this.csvLarge && this.csvQueue,
                     }),
                 });
                 const payload = await response.json();
 
-                this.csvResult = payload;
-                this.csvErrors = payload.errors ?? [];
+                this.csvErrors = Object.values(payload.errors ?? {}).flat();
+                if (!response.ok && this.csvErrors.length === 0) {
+                    this.csvErrors = [payload.message || 'The CSV request failed.'];
+                }
+                if (!response.ok) {
+                    return;
+                }
 
-                if (payload.applied) {
+                this.csvResult = payload;
+                if (payload.applied && !this.hasChanges) {
                     await this.adapter.refreshData();
                 }
             } catch (error) {
                 this.csvErrors = [error.message ?? 'The CSV import failed.'];
             } finally {
                 this.csvImporting = false;
+                this.csvValidating = false;
             }
         },
 

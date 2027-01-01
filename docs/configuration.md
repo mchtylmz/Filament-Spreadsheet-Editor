@@ -36,7 +36,7 @@ The current frontend uses inline cell editing.
 'import_disk' => 'local',
 ```
 
-Use plugin methods or config values to enable CSV features. Large imports can be queued by the frontend when the row count exceeds `max_sync_import_rows`.
+Use plugin methods or config values to enable CSV features. Files exceeding `max_sync_import_rows` require queued processing. This setting also limits validation without saving. See [CSV import](import-export.md#import) for the workflow.
 
 ## Audit
 

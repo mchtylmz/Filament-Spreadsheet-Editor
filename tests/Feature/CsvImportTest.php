@@ -323,7 +323,7 @@ it('runs queued imports with restored user and tenant context', function (): voi
     $preview = previewCsvImport(
         $this,
         $token,
-        "sku,name,price,stock\nTENANT-A,Tenant Updated,11,3\nSKU-002,Desk Updated,22,4\n",
+        "sku;name;price;stock\nTENANT-A;Tenant Updated;11;3\nSKU-002;Desk Updated;22;4\n",
         $user,
     );
 
@@ -341,4 +341,112 @@ it('runs queued imports with restored user and tenant context', function (): voi
 
     expect(Product::query()->where('sku', 'TENANT-A')->value('name'))->toBe('Tenant Updated')
         ->and(Product::query()->where('sku', 'SKU-002')->value('name'))->toBe('Desk Updated');
+});
+
+it('detects spreadsheet delimiters, skips unmapped fields and validates without consuming the upload', function (string $separator): void {
+    $token = registeredCsvImportEditor();
+    $preview = previewCsvImport($this, $token,
+        "\xEF\xBB\xBF\"SKU\"{$separator}Name{$separator}\"Notes, comments\"\r\nSKU-001{$separator}\"New, Chair; oak\"{$separator}ignore\r\n",
+    );
+    expect($preview['delimiter'])->toBe($separator)
+        ->and($preview['suggested_mapping'])->toBe(['SKU' => 'sku', 'Name' => 'name'])
+        ->and($preview['preview'][0]['Name'])->toBe('New, Chair; oak');
+
+    $url = route('filament-spreadsheet-editor.csv.import.apply', ['token' => $token]);
+    $payload = [
+        'import_token' => $preview['import_token'],
+        'mapping' => [...$preview['suggested_mapping'], 'Notes, comments' => ''],
+        'match_by' => 'unique',
+    ];
+    $this->postJson($url, $payload + ['validate_only' => true])
+        ->assertOk()->assertJsonPath('validated', true)->assertJsonPath('applied', false)
+        ->assertJsonPath('validated_rows', 1)->assertJsonPath('updated_rows', 0);
+    expect(Product::first()->name)->toBe('Old Chair');
+
+    $this->postJson($url, $payload)->assertOk()->assertJsonPath('applied', true);
+    expect(Product::first()->name)->toBe('New, Chair; oak');
+})->with([',', ';', "\t"]);
+
+it('keeps validation read only on errors and never creates records', function (): void {
+    $token = registeredCsvImportEditor();
+    $preview = previewCsvImport($this, $token, "sku;stock\nSKU-001;-5\nUNKNOWN;5\n");
+    $url = route('filament-spreadsheet-editor.csv.import.apply', ['token' => $token]);
+    $this->postJson($url, [
+        'import_token' => $preview['import_token'],
+        'mapping' => $preview['suggested_mapping'],
+        'match_by' => 'unique',
+        'validate_only' => true,
+    ])->assertOk()->assertJsonPath('has_errors', true)->assertJsonPath('applied', false)
+        ->assertJsonCount(2, 'row_errors')->assertJsonPath('updated_rows', 0);
+
+    expect(Product::count())->toBe(1)->and(Product::first()->stock)->toBe(4);
+});
+
+it('does not queue writes when validation exceeds the synchronous limit', function (): void {
+    Queue::fake();
+    config()->set('filament-spreadsheet-editor.max_sync_import_rows', 1);
+    $token = registeredCsvImportEditor();
+    $preview = previewCsvImport($this, $token, "sku\tstock\nSKU-001\t11\nSKU-002\t6\n");
+    $this->postJson(route('filament-spreadsheet-editor.csv.import.apply', ['token' => $token]), [
+        'import_token' => $preview['import_token'],
+        'mapping' => $preview['suggested_mapping'],
+        'match_by' => 'unique',
+        'validate_only' => true,
+        'queue' => true,
+    ])->assertOk()->assertJsonPath('has_errors', true)->assertJsonPath('applied', false);
+
+    Queue::assertNothingPushed();
+});
+
+it('rejects uneven rows or empty templates before applying any changes', function (string $csv): void {
+    $this->actingAs(new User)
+        ->post(route('filament-spreadsheet-editor.csv.import.preview', ['token' => registeredCsvImportEditor()]), [
+            'file' => UploadedFile::fake()->createWithContent('products.csv', $csv),
+        ])->assertOk()->assertJsonPath('has_errors', true)->assertJsonStructure(['errors' => ['file']]);
+
+    expect(Storage::disk('local')->allFiles())->toBeEmpty();
+})->with(["sku,name\nSKU-001\n", "sku,name\nSKU-001,Desk,Extra\n", "sku,name\n"]);
+
+it('prefers exact fields, ignores ambiguous labels and offers only writable or matching columns', function (): void {
+    $registry = app(SpreadsheetEditorRegistry::class);
+    $token = $registry->define('csv-ambiguous', fn () => SpreadsheetEditor::make()
+        ->model(Product::class)
+        ->columns([
+            SpreadsheetColumn::make('sku'),
+            SpreadsheetColumn::make('name')->label('Product Name')->editable(),
+            SpreadsheetColumn::make('stock')->label('Amount')->editable(),
+            SpreadsheetColumn::make('price')->label('Amount')->editable(),
+            SpreadsheetColumn::make('internal_cost')->readOnly(),
+        ])->importUniqueColumn('sku'));
+    $preview = previewCsvImport($this, $token, "sku,Product.Name,name,Amount,internal_cost\nSKU-001,A,B,4,100\n");
+    expect($preview['suggested_mapping'])->toBe(['sku' => 'sku', 'name' => 'name'])
+        ->and(array_column($preview['columns'], 'field'))->not->toContain('internal_cost')
+        ->and($registry->get($token)->toFrontendConfig()['importPrimaryKey'])->toBe('id');
+});
+
+it('rejects a malformed validation flag or a mapping without editable fields', function (): void {
+    $token = registeredCsvImportEditor();
+    $preview = previewCsvImport($this, $token, "sku,name\nSKU-001,Desk\n");
+    foreach ([['validate_only' => 'invalid'], ['mapping' => ['sku' => 'sku']], ['mapping' => ['name' => 'name']]] as $overrides) {
+        $this->postJson(route('filament-spreadsheet-editor.csv.import.apply', ['token' => $token]), $overrides + [
+            'import_token' => $preview['import_token'],
+            'mapping' => $preview['suggested_mapping'],
+            'match_by' => 'unique',
+        ])->assertOk()->assertJsonPath('has_errors', true)->assertJsonPath('applied', false);
+    }
+    expect(Product::first()->name)->toBe('Old Chair');
+});
+
+it('uses an explicit delimiter and rejects invalid UTF-8 outside the preview window', function (): void {
+    $token = registeredCsvImportEditor();
+    $url = route('filament-spreadsheet-editor.csv.import.preview', ['token' => $token]);
+    $this->actingAs(new User)->post($url, [
+        'file' => UploadedFile::fake()->createWithContent('products.csv', "sku;Name, description\nSKU-001;Chair\n"),
+        'delimiter' => 'semicolon',
+    ])->assertOk()->assertJsonPath('headers', ['sku', 'Name, description']);
+    $csv = "sku,name\n".str_repeat("SKU-001,Chair\n", 20)."SKU-002,\xff\n";
+    $this->post($url, [
+        'file' => UploadedFile::fake()->createWithContent('products.csv', $csv),
+    ])->assertOk()->assertJsonPath('has_errors', true)
+        ->assertJsonPath('errors.file.0', 'Line 22 is not valid UTF-8.');
 });

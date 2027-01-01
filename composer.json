@@ -16,24 +16,27 @@
         }
     ],
     "require": {
-        "php": "^8.2",
-        "filament/filament": "^5.0",
-        "illuminate/bus": "^12.69|^13.30",
-        "illuminate/contracts": "^12.69|^13.30",
-        "illuminate/database": "^12.69|^13.30",
-        "illuminate/filesystem": "^12.69|^13.30",
-        "illuminate/http": "^12.69|^13.30",
-        "illuminate/support": "^12.69|^13.30",
-        "illuminate/validation": "^12.69|^13.30",
-        "livewire/livewire": "^4.0",
-        "spatie/laravel-package-tools": "^1.16"
+        "php": "^8.3",
+        "filament/filament": "^5.12.7",
+        "illuminate/bus": "^12.78|^13.50",
+        "illuminate/contracts": "^12.78|^13.50",
+        "illuminate/database": "^12.78|^13.50",
+        "illuminate/filesystem": "^12.78|^13.50",
+        "illuminate/http": "^12.78|^13.50",
+        "illuminate/support": "^12.78|^13.50",
+        "illuminate/validation": "^12.78|^13.50",
+        "livewire/livewire": "^4.4.14",
+        "spatie/laravel-package-tools": "^1.93.3"
+    },
+    "conflict": {
+        "openspout/openspout": "<4.33.3"
     },
     "require-dev": {
-        "laravel/pint": "^1.18",
-        "orchestra/testbench": "^10.0|^11.0",
-        "pestphp/pest": "^3.0|^4.0",
-        "pestphp/pest-plugin-laravel": "^3.0|^4.0",
-        "phpstan/phpstan": "^2.0"
+        "laravel/pint": "^1.33",
+        "orchestra/testbench": "^10.15.1|^11.5.1",
+        "pestphp/pest": "^4.7.8|^5.5",
+        "pestphp/pest-plugin-laravel": "^4.1|^5.0.1",
+        "phpstan/phpstan": "^2.4.1"
     },
     "autoload": {
         "psr-4": {
@@ -54,6 +57,7 @@
             "@format:test",
             "@analyse",
             "@test",
+            "npm audit",
             "@frontend:test",
             "@build"
         ],

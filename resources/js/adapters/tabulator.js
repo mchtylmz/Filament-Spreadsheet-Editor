@@ -1,4 +1,3 @@
-import { TabulatorFull as Tabulator } from 'tabulator-tables';
 import { ChangeBuffer } from '../core/change-buffer.js';
 import { HistoryStack } from '../core/history-stack.js';
 import { attachLocalRowIds, attachRowIds } from '../core/rows.js';
@@ -15,12 +14,13 @@ export class TabulatorSpreadsheetAdapter {
         this.replayingHistory = false;
     }
 
-    mount() {
+    mount(Tabulator) {
         this.table = new Tabulator(this.element, {
             ...this.remoteOptions(),
             data: this.config.dataUrl ? undefined : attachLocalRowIds(this.config.rows),
             columns: this.columns(),
             layout: 'fitColumns',
+            placeholder: 'No matching records',
             reactiveData: true,
             selectableRows: this.config.features?.selectableRows ?? true,
             clipboard: this.config.features?.clipboard ?? true,
@@ -46,6 +46,8 @@ export class TabulatorSpreadsheetAdapter {
             pagination: true,
             paginationMode: 'remote',
             paginationSize: this.config.pagination?.perPage ?? 25,
+            paginationCounter: 'rows',
+            paginationButtonCount: 3,
             sortMode: 'remote',
             filterMode: 'remote',
             ajaxURLGenerator: (url, _config, params) => {
@@ -54,12 +56,16 @@ export class TabulatorSpreadsheetAdapter {
                 searchParams.set('page', params.page ?? 1);
                 searchParams.set('per_page', params.size ?? this.config.pagination?.perPage ?? 25);
 
-                (params.sorters ?? []).forEach((sorter, index) => {
+                if (this.config.search) {
+                    searchParams.set('search', this.config.search);
+                }
+
+                (params.sort ?? params.sorters ?? []).forEach((sorter, index) => {
                     searchParams.set(`sorters[${index}][field]`, sorter.field);
                     searchParams.set(`sorters[${index}][dir]`, sorter.dir);
                 });
 
-                (params.filters ?? []).forEach((filter, index) => {
+                (params.filter ?? params.filters ?? []).forEach((filter, index) => {
                     searchParams.set(`filters[${index}][field]`, filter.field);
                     searchParams.set(`filters[${index}][value]`, filter.value);
                 });
@@ -69,6 +75,7 @@ export class TabulatorSpreadsheetAdapter {
             ajaxResponse: (_url, _params, response) => ({
                 data: attachRowIds(response.data, response.row_ids),
                 last_page: response.meta?.last_page ?? 1,
+                last_row: response.meta?.total ?? response.data.length,
             }),
         };
     }
@@ -79,6 +86,10 @@ export class TabulatorSpreadsheetAdapter {
             const { type, searchable, validationRules, ...definition } = column;
 
             return {
+                minWidth: type === 'text' ? 145 : 110,
+                widthGrow: type === 'text' && column.editable ? 2 : 1,
+                hozAlign: ['integer', 'number'].includes(type) ? 'right' : type === 'boolean' ? 'center' : 'left',
+                headerSort: column.sorter !== false,
                 ...definition,
                 editor: column.editable ? column.editor : false,
                 formatter: this.formatter(column),
@@ -90,6 +101,14 @@ export class TabulatorSpreadsheetAdapter {
     formatter(column) {
         if (column.type === 'boolean') {
             return 'tickCross';
+        }
+
+        if (column.type === 'date') {
+            return (cell) => {
+                const label = document.createElement('span');
+                label.textContent = String(cell.getValue() ?? '').replace(/^(\d{4}-\d{2}-\d{2})T.*$/, '$1');
+                return label;
+            };
         }
 
         return undefined;
@@ -171,6 +190,12 @@ export class TabulatorSpreadsheetAdapter {
         }
 
         return url.toString();
+    }
+
+    search(value) {
+        this.config.search = value.trim();
+
+        return this.table.setPage(1);
     }
 
     refreshData() {

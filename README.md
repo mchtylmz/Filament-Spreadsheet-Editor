@@ -1,20 +1,18 @@
 # Filament Spreadsheet Editor
 
-Current release: [v0.2.0](https://github.com/mchtylmz/Filament-Spreadsheet-Editor/releases/tag/v0.2.0). See the [changelog](CHANGELOG.md) for compatibility changes and upgrade instructions.
+Current release: [v0.3.0](https://github.com/mchtylmz/Filament-Spreadsheet-Editor/releases/tag/v0.3.0). See the [changelog](CHANGELOG.md) for compatibility changes and upgrade instructions.
 
-Excel-like editing for Filament v5 panels, powered by Eloquent, Livewire v4, Alpine.js, Vite, and a grid-adapter architecture that starts with Tabulator and leaves room for AG Grid.
-
-Filament Spreadsheet Editor helps teams edit operational data without leaving their admin panel: products, prices, stock, catalog metadata, tenant-scoped records, approval queues, and any Eloquent-backed dataset that benefits from fast spreadsheet workflows.
+Edit Eloquent records in a Filament 5 panel. Search products, change prices or stock, review pending edits, and save them together. For larger updates, download a CSV template, map the columns, and validate the file before writing to the database.
 
 ## Screenshots
 
-Demo previews (illustrative sample data):
+The Blade component running with sample product data in a local Testbench application.
 
-![Spreadsheet editor](demo/screenshots/product-spreadsheet-overview.png)
+![Spreadsheet editor with search, prices, stock and availability](demo/screenshots/product-spreadsheet-overview.png)
 
-| CSV import preview | Audit history |
+| CSV mapping and validation | Dark mode |
 | --- | --- |
-| ![CSV import preview](demo/screenshots/product-spreadsheet-csv-import.png) | ![Audit history](demo/screenshots/product-spreadsheet-audit-dark.png) |
+| ![CSV validation result](demo/screenshots/product-spreadsheet-csv-import.png) | ![Spreadsheet in dark mode](demo/screenshots/product-spreadsheet-dark.png) |
 
 ## Features
 
@@ -25,7 +23,8 @@ Demo previews (illustrative sample data):
 - Server-side validation using Laravel-compatible rules defined on `SpreadsheetColumn`.
 - Batch updates with optimistic locking, transactions, per-cell results, and conflict recovery.
 - CSV export with visible-column export by default and all-configured-column export when requested.
-- CSV import with column mapping, first-20-row preview, row-level validation, primary-key or unique-column matching, and optional queue support.
+- CSV and TSV import with downloadable templates, automatic delimiter detection, suggested field mappings, a 20-row preview, and validation without saving for synchronous imports.
+- Update existing records by primary key or a configured unique column. Queue files above the synchronous row limit.
 - Audit logging for cell edits with redaction support for sensitive fields.
 - Tenant-aware query hook for Filament tenancy.
 - Adapter contract for future grid implementations such as AG Grid.
@@ -33,15 +32,12 @@ Demo previews (illustrative sample data):
 
 ## Requirements
 
-- PHP 8.2+ (PHP 8.3+ for Laravel 13)
-- Laravel 12.69+ or 13.30+
-- Filament v5
-- Livewire v4
-- Node.js 20.19+ or 22.12+ for asset builds
+- PHP 8.3+
+- Laravel 12.78+ or 13.50+ within those major versions
+- Filament 5.12.7+ and Livewire 4.4.14+ within their respective major versions
+- Node.js 20.19.x or 22.12+ for contributors building assets (CI uses Node.js 24)
 
-Compatibility checked on November 9, 2026 with **Laravel 13.40.0, Filament 5.11.2, Livewire 4.4.8, and PHP 8.4**. Composer constraints allow Laravel 12.69+ / 13.30+ and future compatible Filament 5 / Livewire 4 releases. CI covers Laravel 12 on PHP 8.2, 8.3, and 8.4, and Laravel 13 on PHP 8.3 and 8.4. Every matrix job runs `composer audit --locked` alongside tests and static analysis.
-
-See the upstream release notes for [Filament 5.11.2](https://github.com/filamentphp/filament/releases/tag/v5.11.2) and [Livewire 4.4.8](https://github.com/livewire/livewire/releases/tag/v4.4.8).
+CI tests both Laravel branches on PHP 8.3, 8.4, and 8.5. Each job runs Composer and npm audits, PHP and JavaScript tests, Pint, PHPStan, and a reproducible asset build. The package ships compiled assets, so panel users can install it without Node.js.
 
 ## Installation
 
@@ -215,7 +211,11 @@ SpreadsheetEditorPlugin::make()
     ->enableCsvExport();
 ```
 
-Export respects configured columns, current filters, search, and sort. Visible columns are exported by default; users can request all configured columns. Imports support upload, mapping, preview, validation, and apply-by-primary-key or apply-by-unique-column workflows.
+Choose **Import CSV** to download a template with the match key and editable columns. Drop a UTF-8 file into the panel or choose one from disk. The editor detects commas, semicolons, and tabs. Check the suggested mappings and choose **Do not import** for unwanted columns.
+
+Use **Validate without saving** to check every row up to the synchronous limit (1,000 by default). **Apply import** checks again before updating existing records. Larger files require a queue worker. Missing records are reported as errors.
+
+Exports include visible columns by default. Search, filters, and sort apply to both visible and all-column exports.
 
 CSV values beginning with `=`, `+`, `-`, or `@` are escaped to reduce spreadsheet formula injection risk.
 
@@ -294,7 +294,7 @@ Keep the default `filament-spreadsheet-editor` middleware group or include `web`
 Update to a package revision containing the fix for [#1](https://github.com/mchtylmz/Filament-Spreadsheet-Editor/issues/1), run `php artisan filament:assets`, and refresh the browser cache. The Tabulator adapter keeps spreadsheet metadata separate from Tabulator's column options.
 
 **CSV import updates no rows.**
-Check the mapping, `match_by`, and `->importUniqueColumn('sku')` configuration.
+Map one key and at least one editable field. For SKU matching, configure `->importUniqueColumn('sku')` and include the SKU column in the editor. Check that the records are visible to the current tenant and editor query.
 
 **Audit rows are empty or not created.**
 Enable audit logging, publish and run migrations, and ensure the batch actually commits.
@@ -302,17 +302,20 @@ Enable audit logging, publish and run migrations, and ensure the batch actually 
 **Tenant records leak across panels.**
 Add `tenantQuery()` to every editor whose model belongs to a tenant. For fail-closed tenant-owned editors, add `->requiresTenant()` so requests without a Filament tenant context are rejected.
 
-## Upgrade Notes
+## Upgrading from v0.2.0
 
-- Keep PHP, Laravel, Filament, and Livewire versions aligned with the requirements above.
-- Run `php artisan filament:assets` after updating the package so Filament serves the current compiled assets.
-- Review `config/filament-spreadsheet-editor.php` for new security or feature flags.
-- Run `composer ci` locally before upgrading production apps.
-- Watch release notes for adapter-level changes when AG Grid support is introduced.
+1. Upgrade PHP to 8.3 or newer and check the [requirements](#requirements). Filament requires OpenSpout, and the patched 4.33.3 release requires PHP 8.3 or newer.
+2. Update the package constraint and its dependencies in your application.
 
-Laravel 11 support has been removed: its [security support has ended](https://laravel.com/docs/11.x/releases#support-policy), and the security fixes required by this package's dependency checks are available in Laravel 12/13. Upgrade Laravel 11 applications to Laravel 12.69+ or 13.30+ before installing this revision. Composer security blocking remains enabled; no advisories are ignored.
+   ```bash
+   composer require mchtylmz/filament-spreadsheet-editor:^0.3 -W
+   composer audit
+   php artisan filament:assets
+   ```
 
-Laravel 13 requires PHP 8.3+. Package contributors testing Laravel 13 use Testbench 11 and Pest 4; Laravel 12 on PHP 8.2 retains compatible Testbench 10 and Pest 3 dependency ranges. When extending Filament pages, match the current property types, including `string|BackedEnum|null` for `$navigationIcon`.
+3. Refresh cached assets. If you published custom views, compare them with the updated Blade component. No new database migrations are required.
+
+CSV files now need a nonempty data row and the same number of fields in every nonblank row as in the header. See [import and export](docs/import-export.md) for the request format and limits.
 
 ## Roadmap
 
@@ -320,7 +323,6 @@ Laravel 13 requires PHP 8.3+. Package contributors testing Laravel 13 use Testbe
 - Column grouping and frozen columns.
 - Bulk fill and formula-like helper actions.
 - Saved grid views per user.
-- Import templates and downloadable CSV examples.
 - Optional queued export jobs for very large datasets.
 
 ## FAQ

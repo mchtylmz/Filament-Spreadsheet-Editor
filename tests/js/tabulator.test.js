@@ -62,3 +62,21 @@ test('still validates edited cells using the spreadsheet rules', () => {
     assert.equal(classes.size, 0);
     assert.equal(element.dataset.validationErrors, '');
 });
+
+test('forwards search, sort and filter parameters and resets the page on search', () => {
+    const adapter = new TabulatorSpreadsheetAdapter(null, { dataUrl: '/rows' });
+    let page;
+    adapter.table = { setPage: (number) => { page = number; } };
+    adapter.search('  Oak & Elm ');
+    const options = adapter.remoteOptions();
+    const url = new URL(options.ajaxURLGenerator('https://example.test/rows', {}, {
+        page: 1, size: 10, sort: [{ field: 'name', dir: 'desc' }], filter: [{ field: 'stock', value: 0 }],
+    }));
+
+    assert.equal(page, 1);
+    assert.equal(url.searchParams.get('search'), 'Oak & Elm');
+    assert.equal(url.searchParams.get('sorters[0][field]'), 'name');
+    assert.equal(url.searchParams.get('sorters[0][dir]'), 'desc');
+    assert.equal(url.searchParams.get('filters[0][value]'), '0');
+    assert.equal(options.ajaxResponse(null, {}, { data: [], meta: { total: 43 } }).last_row, 43);
+});

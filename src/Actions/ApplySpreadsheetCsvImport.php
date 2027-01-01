@@ -43,6 +43,11 @@ class ApplySpreadsheetCsvImport
         $importToken = (string) $request->input('import_token');
         $mapping = $request->input('mapping', []);
         $matchBy = (string) $request->input('match_by', 'primary');
+        $validateOnly = $request->input('validate_only', false);
+
+        if (! is_bool($validateOnly)) {
+            return $this->globalError('The validate_only value must be a JSON boolean.');
+        }
 
         if (! $this->store->exists($importToken) || ! is_array($mapping)) {
             return $this->globalError('The CSV import token or mapping is invalid.');
@@ -56,6 +61,7 @@ class ApplySpreadsheetCsvImport
 
         $metadata = $this->store->metadata($importToken) ?? [];
         $tenant = FilamentTenantContext::restore(is_array($metadata['tenant'] ?? null) ? $metadata['tenant'] : null);
+        $mapping = array_filter($mapping, fn (mixed $field): bool => $field !== null && $field !== '');
         $mappingError = $this->mappingError($editor, $importToken, $mapping, $matchBy);
 
         if ($mappingError !== null) {
@@ -67,6 +73,10 @@ class ApplySpreadsheetCsvImport
         $maxSyncRows = max(1, (int) config('filament-spreadsheet-editor.max_sync_import_rows', 1000));
 
         if ($totalRows > $maxSyncRows) {
+            if ($validateOnly) {
+                return $this->globalError("Validation without saving is limited to {$maxSyncRows} rows. No import was queued.");
+            }
+
             if (! $request->boolean('queue')) {
                 return $this->globalError(
                     "This import has {$totalRows} rows and must be queued because the synchronous limit is {$maxSyncRows}.",
@@ -96,7 +106,7 @@ class ApplySpreadsheetCsvImport
             ];
         }
 
-        return $this->applyStored($editor, $importToken, $mapping, $matchBy, $user, $request, $tenant);
+        return $this->applyStored($editor, $importToken, $mapping, $matchBy, $user, $request, $tenant, $validateOnly);
     }
 
     /**
@@ -111,6 +121,7 @@ class ApplySpreadsheetCsvImport
         ?Authenticatable $user = null,
         ?Request $sourceRequest = null,
         mixed $tenant = null,
+        bool $validateOnly = false,
     ): array {
         $model = $editor->getModel();
         abort_if($model === null, 422, 'Spreadsheet editor model is not configured.');
@@ -207,6 +218,17 @@ class ApplySpreadsheetCsvImport
             ];
         }
 
+        if ($validateOnly) {
+            return [
+                'has_errors' => false,
+                'validated' => true,
+                'applied' => false,
+                'validated_rows' => count(array_unique($changeRows)),
+                'updated_rows' => 0,
+                'row_errors' => [],
+            ];
+        }
+
         $saveRequest = Request::create(
             '/',
             'POST',
@@ -272,7 +294,11 @@ class ApplySpreadsheetCsvImport
                 return "Mapped CSV header [{$header}] does not exist.";
             }
 
-            if (! is_string($field) || ! in_array($field, $allowedFields, true)) {
+            if (! is_string($field)) {
+                return 'Mapped spreadsheet columns must be strings.';
+            }
+
+            if (! in_array($field, $allowedFields, true)) {
                 return "Mapped spreadsheet column [{$field}] is not configured.";
             }
         }
@@ -283,6 +309,16 @@ class ApplySpreadsheetCsvImport
 
         if ($matchBy === 'unique' && $editor->getImportUniqueColumn() === null) {
             return 'A unique import column is not configured.';
+        }
+
+        $matchField = $matchBy === 'unique' ? $editor->getImportUniqueColumn() : $primaryKey;
+        if (! in_array($matchField, $mapping, true)) {
+            return "The mapping must include the match column [{$matchField}].";
+        }
+
+        $editable = $editor->editableColumns()->map(fn (SpreadsheetColumn $column): string => $column->getName())->all();
+        if (array_intersect(array_diff($mapping, [$matchField]), $editable) === []) {
+            return 'Map at least one editable column in addition to the match column.';
         }
 
         return null;

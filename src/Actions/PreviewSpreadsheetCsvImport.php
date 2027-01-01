@@ -36,7 +36,8 @@ class PreviewSpreadsheetCsvImport
         abort_unless($editor->isAuthorized($user), 403);
 
         $validator = Validator::make($request->all(), [
-            'file' => ['required', 'file', 'mimes:csv,txt', 'max:20480'],
+            'file' => ['required', 'file', 'mimes:csv,txt,tsv', 'max:20480'],
+            'delimiter' => ['sometimes', 'in:auto,comma,semicolon,tab'],
         ]);
 
         if ($validator->fails()) {
@@ -48,7 +49,14 @@ class PreviewSpreadsheetCsvImport
 
         /** @var UploadedFile $file */
         $file = $request->file('file');
+        $delimiter = match ($request->input('delimiter')) {
+            'comma' => ',',
+            'semicolon' => ';',
+            'tab' => "\t",
+            default => $this->reader->detectDelimiter($file),
+        };
         $token = $this->store->store($file, [
+            'delimiter' => $delimiter,
             'editor_token' => $editorToken,
             'user_type' => $user instanceof Model ? $user::class : null,
             'user_id' => $user?->getAuthIdentifier() !== null ? (string) $user->getAuthIdentifier() : null,
@@ -71,6 +79,10 @@ class PreviewSpreadsheetCsvImport
                     ];
                 }
             }
+
+            if ($totalRows === 0) {
+                throw new RuntimeException('Add at least one data row below the CSV headers.');
+            }
         } catch (RuntimeException $exception) {
             $this->store->delete($token);
 
@@ -85,6 +97,8 @@ class PreviewSpreadsheetCsvImport
         $primaryKey = (new $model)->getKeyName();
         $columns = collect($editor->getColumns());
         $targets = $columns
+            ->filter(fn (SpreadsheetColumn $column): bool => $column->isEditable()
+                || $column->getName() === $editor->getImportUniqueColumn())
             ->map(fn (SpreadsheetColumn $column): array => [
                 'field' => $column->getName(),
                 'label' => $column->getLabel(),
@@ -102,6 +116,7 @@ class PreviewSpreadsheetCsvImport
         return [
             'has_errors' => false,
             'import_token' => $token,
+            'delimiter' => $delimiter,
             'headers' => $headers,
             'preview' => $preview,
             'total_rows' => $totalRows,
@@ -120,22 +135,39 @@ class PreviewSpreadsheetCsvImport
     protected function suggestedMapping(array $headers, array $targets): array
     {
         $mapping = [];
+        $aliases = [];
+        $fields = array_column($targets, 'field');
+
+        foreach ($targets as $target) {
+            foreach ([$target['field'], $target['label']] as $alias) {
+                $aliases[$this->normalizeHeader($alias)][$target['field']] = true;
+            }
+        }
+
+        // Reserve exact field names before considering unambiguous labels.
+        $used = array_fill_keys(array_intersect($headers, $fields), true);
 
         foreach ($headers as $header) {
-            $normalizedHeader = str($header)->lower()->replace([' ', '-', '_'], '')->toString();
+            if (in_array($header, $fields, true)) {
+                $mapping[$header] = $header;
 
-            foreach ($targets as $target) {
-                $field = str($target['field'])->lower()->replace([' ', '-', '_'], '')->toString();
-                $label = str($target['label'])->lower()->replace([' ', '-', '_'], '')->toString();
+                continue;
+            }
 
-                if ($normalizedHeader === $field || $normalizedHeader === $label) {
-                    $mapping[$header] = $target['field'];
+            $matches = $aliases[$this->normalizeHeader($header)] ?? [];
+            $field = array_key_first($matches);
 
-                    break;
-                }
+            if (count($matches) === 1 && is_string($field) && ! isset($used[$field])) {
+                $mapping[$header] = $field;
+                $used[$field] = true;
             }
         }
 
         return $mapping;
+    }
+
+    protected function normalizeHeader(string $value): string
+    {
+        return str($value)->lower()->replaceMatches('/[\s._-]+/u', '')->toString();
     }
 }

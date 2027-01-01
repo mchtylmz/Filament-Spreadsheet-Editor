@@ -366,6 +366,7 @@ class SpreadsheetEditor implements Arrayable
             'exportUrl' => route('filament-spreadsheet-editor.csv.export', ['token' => $token]),
             'importPreviewUrl' => route('filament-spreadsheet-editor.csv.import.preview', ['token' => $token]),
             'importApplyUrl' => route('filament-spreadsheet-editor.csv.import.apply', ['token' => $token]),
+            'importPrimaryKey' => $this->model !== null ? (new $this->model)->getKeyName() : null,
             'importUniqueColumn' => $this->importUniqueColumn,
             'maxSyncImportRows' => max(1, (int) config('filament-spreadsheet-editor.max_sync_import_rows', 1000)),
         ];

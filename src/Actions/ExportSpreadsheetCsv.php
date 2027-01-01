@@ -52,13 +52,13 @@ class ExportSpreadsheetCsv
             }
 
             fwrite($output, "\xEF\xBB\xBF");
-            fputcsv($output, $fields);
+            fputcsv($output, $fields, escape: '');
 
             foreach ($query->cursor() as $record) {
                 fputcsv($output, array_map(
                     fn (string $field): mixed => CsvFormulaEscaper::escape($record->getAttribute($field)),
                     $fields,
-                ));
+                ), escape: '');
             }
 
             fclose($output);

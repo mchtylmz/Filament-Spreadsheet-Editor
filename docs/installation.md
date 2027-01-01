@@ -4,15 +4,12 @@ Filament Spreadsheet Editor is distributed as a Laravel package for Filament v5 
 
 ## Requirements
 
-- PHP 8.2+ (PHP 8.3+ for Laravel 13)
-- Laravel 12.69+ or 13.30+
-- Filament v5
-- Livewire v4
-- Node.js 20.19+ or 22.12+ when building package assets
+- PHP 8.3+
+- Laravel 12.78+ or 13.50+ within those major versions
+- Filament 5.12.7+ and Livewire 4.4.14+ within their respective major versions
+- Node.js 20.19.x or 22.12+ for contributors building assets (CI uses Node.js 24)
 
-The current compatibility check uses Laravel 13.40.0, Filament 5.11.2, Livewire 4.4.8, and PHP 8.4. The package's Filament 5 and Livewire 4 constraints already accept these releases.
-
-Laravel 11 is no longer supported. Upgrade existing Laravel 11 applications before installing this revision. Dependency security checks remain enabled, and CI audits the installed dependency set on every supported PHP/Laravel combination.
+Version 0.3 drops PHP 8.2 to support the patched OpenSpout dependency required by Filament. Existing projects should follow the [upgrade guide](../README.md#upgrading-from-v020). Both supported Laravel branches run Composer and npm audits in CI.
 
 ## Install the Package
 

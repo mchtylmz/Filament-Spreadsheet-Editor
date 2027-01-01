@@ -12,30 +12,34 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - php: '8.2'
-            laravel: 'laravel-12'
-            laravel_constraint: '^12.69'
-            testbench_constraint: '^10.0'
           - php: '8.3'
             laravel: 'laravel-12'
-            laravel_constraint: '^12.69'
-            testbench_constraint: '^10.0'
+            laravel_constraint: '^12.78'
+            testbench_constraint: '^10.15.1'
           - php: '8.4'
             laravel: 'laravel-12'
-            laravel_constraint: '^12.69'
-            testbench_constraint: '^10.0'
+            laravel_constraint: '^12.78'
+            testbench_constraint: '^10.15.1'
+          - php: '8.5'
+            laravel: 'laravel-12'
+            laravel_constraint: '^12.78'
+            testbench_constraint: '^10.15.1'
           - php: '8.3'
             laravel: 'laravel-13'
-            laravel_constraint: '^13.30'
-            testbench_constraint: '^11.0'
+            laravel_constraint: '^13.50'
+            testbench_constraint: '^11.5.1'
           - php: '8.4'
             laravel: 'laravel-13'
-            laravel_constraint: '^13.30'
-            testbench_constraint: '^11.0'
+            laravel_constraint: '^13.50'
+            testbench_constraint: '^11.5.1'
+          - php: '8.5'
+            laravel: 'laravel-13'
+            laravel_constraint: '^13.50'
+            testbench_constraint: '^11.5.1'
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
@@ -66,13 +70,16 @@ jobs:
         run: composer test
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       - name: Install NPM Dependencies
         run: npm ci
+
+      - name: Audit NPM Dependencies
+        run: npm audit
 
       - name: Run JavaScript Tests
         run: npm test
